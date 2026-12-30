@@ -1,0 +1,15 @@
+# Rust build artifacts
+target/
+
+# Build output (rebuilt by openidea-plugin build / cargo build)
+dist/plugin.wasm
+
+# Temporary files (downloads, screenshots, scratch scripts)
+tmp/
+
+# Logs
+*.log
+
+# OS / editor noise
+Thumbs.db
+.DS_Store

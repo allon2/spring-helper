@@ -1,0 +1,248 @@
+id = "allon2.spring-helper"
+name = "Spring Helper"
+version = "0.1.0" # x-release-please-version
+description = "Spring Framework beans for Java, Kotlin and XML configuration: finds stereotype classes, @Bean methods, Spring Data repositories and <bean> definitions; links injection points to the beans Spring would pick (by type through the project's type hierarchy, @Qualifier, @Primary, parameter name) and beans to where they are injected; navigates and completes bean names in qualifiers, XML references, SpEL @bean references and named pointcuts; completes SpEL #variables and pointcut designators; lists beans and their dependencies in a Spring Beans tool window, and turns field injection into constructor injection."
+description-file = "description.md"
+authors = ["allon2"]
+license = "MIT"
+change-notes = "0.1.0 — first allon2 release, based on upstream aritti.spring-beans 0.5.0: a Spring Beans tab in Search Everywhere, a right-docked Spring Beans window with Beans/Graph/Report, background configuration checks, inactive beans under @ConditionalOnProperty/@Profile/@ConditionalOnMissingBean, @NoRepositoryBean interfaces excluded from beans, SpEL completion and checks in injections, project-wide bean navigation/markers/completion, a target list behind multi-target gutter icons, Create Bean from an XML reference, Generate commands and XML bean intentions on files of any size, shorter setting titles, clearer permission messages, one Refresh for the whole project, and budget-safe providers: XML class navigation stays within the host's navigation budgets and unresolved bean XML class names no longer depend on the Java language server."
+change-notes-file = "CHANGELOG.md"
+categories = ["frameworks"]
+icon = "icon.svg"
+engines.openidea = "^1.18"
+wasm = "dist/plugin.wasm"
+activation = ["on-language:spel", "on-language:java", "on-language:kotlin", "on-language:xml", "on-event:file-opened", "on-event:file-saved"]
+
+[capabilities]
+required = ["project.read", "editor.read"]
+optional = ["events", "editor.write", "storage", "project.write"]
+
+[[contributes.providers]]
+kinds = ["definition", "line-markers", "completion", "code-actions", "diagnostics", "injections", "document-links"]
+languages = ["java", "kotlin", "xml"]
+
+[[contributes.searchCategories]]
+id = "beans"
+title = "Spring Beans"
+
+[[contributes.commands]]
+id = "generate-setter"
+title = "Spring Beans: Generate Setter Dependency"
+category = "Spring"
+
+[[contributes.commands]]
+id = "generate-constructor-dependency"
+title = "Spring Beans: Generate Constructor Dependency"
+category = "Spring"
+
+[[contributes.commands]]
+id = "generate-autowired-dependency"
+title = "Spring Beans: Generate Autowired Dependency"
+category = "Spring"
+
+[[contributes.commands]]
+id = "generate-event-listener"
+title = "Spring Beans: Generate Event Listener"
+category = "Spring"
+
+[[contributes.commands]]
+id = "change-active-profiles"
+title = "Spring Beans: Change Active Spring Profiles"
+category = "Spring"
+
+[[contributes.commands]]
+id = "check-spring-configuration"
+title = "Spring Beans: Check Spring Configuration"
+category = "Spring"
+
+[[contributes.commands]]
+id = "dump-spring-configuration"
+title = "Spring Beans: Dump Spring Configuration"
+category = "Spring"
+
+[[contributes.commands]]
+id = "focus-in-graph"
+title = "Spring Beans: Focus Bean in Graph"
+category = "Spring"
+
+[[contributes.commands]]
+id = "externalize-annotation-string"
+title = "Spring Beans: Move Annotation String to Property"
+category = "Spring"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "generate-setter"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "generate-constructor-dependency"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "generate-autowired-dependency"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "generate-event-listener"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "externalize-annotation-string"
+when = "editorLangId == java"
+
+[[contributes.menus]]
+menu = "tools"
+command = "change-active-profiles"
+when = "workspaceContains:pom.xml || workspaceContains:build.gradle || workspaceContains:build.gradle.kts || workspaceContains:settings.gradle || workspaceContains:settings.gradle.kts"
+
+[[contributes.menus]]
+menu = "tools"
+command = "check-spring-configuration"
+when = "workspaceContains:pom.xml || workspaceContains:build.gradle || workspaceContains:build.gradle.kts || workspaceContains:settings.gradle || workspaceContains:settings.gradle.kts"
+
+[[contributes.menus]]
+menu = "tools"
+command = "dump-spring-configuration"
+when = "workspaceContains:pom.xml || workspaceContains:build.gradle || workspaceContains:build.gradle.kts || workspaceContains:settings.gradle || workspaceContains:settings.gradle.kts"
+
+[[contributes.fileTemplates]]
+id = "spring-component-java"
+name = "Spring Component"
+extension = "java"
+path = "templates/Component.java"
+
+[[contributes.fileTemplates]]
+id = "spring-component-kotlin"
+name = "Spring Component (Kotlin)"
+extension = "kt"
+path = "templates/Component.kt"
+
+[[contributes.fileTemplates]]
+id = "spring-service-java"
+name = "Spring Service"
+extension = "java"
+path = "templates/Service.java"
+
+[[contributes.fileTemplates]]
+id = "spring-service-kotlin"
+name = "Spring Service (Kotlin)"
+extension = "kt"
+path = "templates/Service.kt"
+
+[[contributes.fileTemplates]]
+id = "spring-configuration-java"
+name = "Spring Configuration"
+extension = "java"
+path = "templates/Configuration.java"
+
+[[contributes.fileTemplates]]
+id = "spring-configuration-kotlin"
+name = "Spring Configuration (Kotlin)"
+extension = "kt"
+path = "templates/Configuration.kt"
+
+[[contributes.fileTemplates]]
+id = "spring-application-java"
+name = "Spring Boot Application"
+extension = "java"
+path = "templates/Application.java"
+
+[[contributes.fileTemplates]]
+id = "spring-application-kotlin"
+name = "Spring Boot Application (Kotlin)"
+extension = "kt"
+path = "templates/Application.kt"
+
+[[contributes.fileTemplates]]
+id = "spring-boot-test-java"
+name = "Spring Boot Test"
+extension = "java"
+path = "templates/SpringBootTest.java"
+
+[[contributes.fileTemplates]]
+id = "spring-boot-test-kotlin"
+name = "Spring Boot Test (Kotlin)"
+extension = "kt"
+path = "templates/SpringBootTest.kt"
+
+[[contributes.fileTemplates]]
+id = "spring-configuration-properties-java"
+name = "Spring Configuration Properties"
+extension = "java"
+path = "templates/ConfigurationProperties.java"
+
+[[contributes.fileTemplates]]
+id = "spring-configuration-properties-kotlin"
+name = "Spring Configuration Properties (Kotlin)"
+extension = "kt"
+path = "templates/ConfigurationProperties.kt"
+
+[[contributes.fileTemplates]]
+id = "spring-beans-xml"
+name = "Spring Config (XML)"
+extension = "xml"
+path = "templates/Beans.xml"
+
+[[contributes.fileTemplates]]
+id = "spring-beans-context-xml"
+name = "Spring Config with Component Scan (XML)"
+extension = "xml"
+path = "templates/BeansContext.xml"
+
+[[contributes.fileTemplates]]
+id = "spring-beans-aop-xml"
+name = "Spring Config with AOP (XML)"
+extension = "xml"
+path = "templates/BeansAop.xml"
+
+[[contributes.documentIndexers]]
+# XML and configuration files only. Java/Kotlin stay out: the interactive
+# providers resolve classes (and beans) on demand through their caches, so
+# indexing the whole Java tree only delays the moment the host graph is
+# ready — during which the provider calls compete with index batches in the
+# plugin's single actor and lose the host's 50 ms window. The host groups
+# the open editors' files into the first priority batch anyway, so the
+# opened Spring XML indexes within the first second of a project open.
+extensions = ["xml", "properties", "yml", "yaml", "sql"]
+
+[[contributes.views]]
+id = "beans"
+title = "Spring Beans"
+icon = "icons/beans.svg"
+location = "right"
+web = "web/resources/hub.html"
+when = "workspaceContains:pom.xml || workspaceContains:build.gradle || workspaceContains:build.gradle.kts || workspaceContains:settings.gradle || workspaceContains:settings.gradle.kts"
+
+[contributes.settings]
+schema = "settings.schema.json"
+title = "Spring Beans"
+
+[[contributes.commands]]
+id = "reindex"
+title = "Spring Beans: Reindex Project"
+category = "Spring"
+
+[[contributes.menus]]
+menu = "tools"
+command = "reindex"
+when = "workspaceContains:pom.xml || workspaceContains:build.gradle || workspaceContains:build.gradle.kts || workspaceContains:settings.gradle || workspaceContains:settings.gradle.kts"
+
+[[contributes.providers]]
+kinds = ["hover"]
+languages = ["java"]
+
+[[contributes.languages]]
+path = "languages/spel.toml"
+
+[[contributes.providers]]
+kinds = ["completion"]
+languages = ["spel"]
+
+[[contributes.markerIcons]]
+id = "bean"
+icon = "icons/marker-bean.svg"
