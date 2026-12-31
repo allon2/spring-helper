@@ -1,11 +1,11 @@
 id = "allon2.spring-helper"
 name = "Spring Helper"
-version = "0.1.0" # x-release-please-version
+version = "0.1.1" # x-release-please-version
 description = "Spring Framework beans for Java, Kotlin and XML configuration: finds stereotype classes, @Bean methods, Spring Data repositories and <bean> definitions; links injection points to the beans Spring would pick (by type through the project's type hierarchy, @Qualifier, @Primary, parameter name) and beans to where they are injected; navigates and completes bean names in qualifiers, XML references, SpEL @bean references and named pointcuts; completes SpEL #variables and pointcut designators; lists beans and their dependencies in a Spring Beans tool window, and turns field injection into constructor injection."
 description-file = "description.md"
 authors = ["allon2"]
 license = "MIT"
-change-notes = "0.1.0 — first allon2 release, based on upstream aritti.spring-beans 0.5.0: a Spring Beans tab in Search Everywhere, a right-docked Spring Beans window with Beans/Graph/Report, background configuration checks, inactive beans under @ConditionalOnProperty/@Profile/@ConditionalOnMissingBean, @NoRepositoryBean interfaces excluded from beans, SpEL completion and checks in injections, project-wide bean navigation/markers/completion, a target list behind multi-target gutter icons, Create Bean from an XML reference, Generate commands and XML bean intentions on files of any size, shorter setting titles, clearer permission messages, one Refresh for the whole project, and budget-safe providers: XML class navigation stays within the host's navigation budgets and unresolved bean XML class names no longer depend on the Java language server."
+change-notes = "0.1.1 — custom schemaLocation URLs and project spring.schemas mappings seed the IDE's XML schema cache (~/.lemminx/cache), removing the 404 DownloadProblem on custom namespaces; Ctrl+Click on a custom schema URL in beans XML opens the project's own META-INF XSD instead of the browser; fixed a definition-provider crash when clicking inside CJK comments (char-boundary panic). 0.1.0 — first allon2 release, based on upstream aritti.spring-beans 0.5.0: a Spring Beans tab in Search Everywhere, a right-docked Spring Beans window with Beans/Graph/Report, background configuration checks, inactive beans under @ConditionalOnProperty/@Profile/@ConditionalOnMissingBean, @NoRepositoryBean interfaces excluded from beans, SpEL completion and checks in injections, project-wide bean navigation/markers/completion, a target list behind multi-target gutter icons, Create Bean from an XML reference, Generate commands and XML bean intentions on files of any size, shorter setting titles, clearer permission messages, one Refresh for the whole project, and budget-safe providers: XML class navigation stays within the host's navigation budgets and unresolved bean XML class names no longer depend on the Java language server."
 change-notes-file = "CHANGELOG.md"
 categories = ["frameworks"]
 icon = "icon.svg"
@@ -15,7 +15,7 @@ activation = ["on-language:spel", "on-language:java", "on-language:kotlin", "on-
 
 [capabilities]
 required = ["project.read", "editor.read"]
-optional = ["events", "editor.write", "storage", "project.write"]
+optional = ["events", "editor.write", "storage", "project.write", "fs.write:~/.lemminx/cache"]
 
 [[contributes.providers]]
 kinds = ["definition", "line-markers", "completion", "code-actions", "diagnostics", "injections", "document-links"]

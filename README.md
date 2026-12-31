@@ -68,8 +68,19 @@ Go to Definition 跟随这些链接:
 - `@ImportResource`、`@PropertySource`、`<import>` 到同名文件。
 - `@ComponentScan`、`<component-scan>` 包到包声明。
 - `@Value("${key}")` 到 `application*.properties` 或 `.yml` 里的键。
+- beans XML 里 `xsi:schemaLocation` 的自定义 XSD URL(如 `http://www.dragon.cn/schema/actor.xsd`)到项目自有的 `META-INF/*.xsd`——按文件名搜索并校验 XSD 的 `targetNamespace`,点 URL 任意位置跳转,不会打开浏览器。
 
 `META-INF/spring.handlers` 里的类和 `spring.schemas` 里的文件会与项目对照。
+
+### 预置 XML schema 缓存
+
+自定义命名空间的 XSD 往往没有 HTTP 端点,IDE 的 XML 语言服务器(LemMinX)按 URL 下载会报 `DownloadProblem: 404 Not Found`。插件在打开或保存 beans XML 时:
+
+1. 从 `xsi:schemaLocation` 取出自定义 URL(Spring/w3.org 的内置命名空间不动);
+2. 在项目里找同名 `META-INF/*.xsd`,校验其 `targetNamespace` 与 URL 的命名空间一致;
+3. 把 XSD 写进 `~/.lemminx/cache` 的 URL 目录布局下,并同样预置项目 `spring.schemas` 的映射。
+
+此后该命名空间用本地副本校验,红标消失。需要可选权限 `fs.write:~/.lemminx/cache`;未授权时静默跳过,其余功能不受影响。
 
 ### 悬浮提示
 
@@ -217,6 +228,7 @@ Settings › Plugins › Spring Helper。每项都是开关。
 | `editor.write` | **Generate …** 命令与 **Move Annotation String to Property** 修改 Java 源码。 | 命令显示警告,不做任何修改。 |
 | `project.write` | **Move Annotation String to Property** 向 `.properties` 文件加键。 | 命令显示警告,不做任何修改。 |
 | `storage` | 跨重启记住激活 profiles 与项目文件清单。 | **Change Active Spring Profiles** 无法保存选择;文件清单每次重启在内存重建。 |
+| `fs.write:~/.lemminx/cache` | 把项目的自定义命名空间 XSD 预置进 IDE 的 XML schema 缓存(见"预置 XML schema 缓存")。 | 自定义命名空间的 schema 仍按 URL 下载,没有 HTTP 端点时报 404;XSD 跳转仍可用。 |
 
 ## 故障排查
 
@@ -235,6 +247,7 @@ Settings › Plugins › Spring Helper。每项都是开关。
 | **Change Active Spring Profiles** 保存失败 | 在 Settings › Plugins › Spring Helper 允许 `storage`。 |
 | **Generate …** 命令显示"先打开一个 Java 类。"或"打开的文件里没有类。" | 把光标放到项目内的 Java 类里。 |
 | ⌥⏎ › **使用构造器注入** 未出现 | 类有多个构造器、有 `@Autowired` setter 或插件解析不了方法体时不提供。 |
+| 打开 beans XML 报 `DownloadProblem … 404 Not Found`(自定义命名空间) | 在 Settings › Plugins › Spring Helper 允许 `fs.write:~/.lemminx/cache`,重新打开或保存该 XML 让插件预置缓存;或确认项目里存在同名 `META-INF/*.xsd` 且 `targetNamespace` 与 URL 命名空间一致。 |
 | 行标列出的 Bean 不会激活 | 库的 Bean 和多数 `@ConditionalOn…` 条件不评估;请自行核查 Bean 的条件。 |
 | 未解析引用的警告是错的 | Bean 可能来自库。关掉"对项目源码未定义的名称与文件发出警告…"。 |
 
@@ -317,7 +330,13 @@ Beans/Graph 渲染与 completion/definition/行标 provider 消费项目自有�
 
 ### 能力
 
-必需:`project.read`、`editor.read`。可选:`events`、`editor.write`、`storage`。可选授权降级后插件仍工作,只是没有持久化或编辑器写入。
+必需:`project.read`、`editor.read`。可选:`events`、`editor.write`、`storage`、`project.write`、`fs.write:~/.lemminx/cache`(把项目 `META-INF/spring.schemas` 映射的本地 XSD 与 `xsi:schemaLocation` 的自定义 URL 预置进 LemMinX 缓存,消除自定义命名空间的 schema 下载错误)。可选授权降级后插件仍工作,只是没有持久化、编辑器写入或 schema 缓存预置。
+
+### schema 预置与 XSD 跳转
+
+种子路径(`schema_seed`):XML 文件打开/保存事件里,beans 文档的 `xsi:schemaLocation` 解析出 URL 对;内置前缀(`www.springframework.org`、`w3.org`、`urn:`)跳过。每个自定义 URL:`find_files("**/META-INF/<文件名>")` 取至多 8 个候选,读出 XSD(512 KiB 上限)校验 `targetNamespace` 以 URL 命名空间为前缀,首个命中者写入 `cache_path(url)`——`~/.lemminx/cache/http/www.dragon.cn/schema/actor.xsd` 布局,一次失败安静跳过。`spring.schemas` 映射(支持 `=` 与空白分隔、注释、`/` 前缀)按同样路径预置,重复 URL 保留第一条。缓存目录以外的宿主写入被 `fs.write` 范围拒绝,静默降级。
+
+XSD 跳转走 definition provider 入口:光标落在自定义 URL 的字节区间内(与预置同一 `custom` 过滤)即反查项目 XSD,返回文件路径;一次 `find_files` 加一次文件读,受 2 秒导航预算约束。宿主合并时 definition 优先于文档链接,所以点击不会落到 LemMinX 的 http 目标;URL 不在项目里(纯外部依赖)时不拦截,编辑器自身解析照旧。document_links 通道(50 毫秒软超时)不跑反查,只提供 class= 链接——50 毫秒装不下一次全树搜索,这是宿主 2026-12-31 版合并序(LemMinX 链接在前)决定的, schema URL 链接在该通道刻意不发。
 
 ### 未实现
 

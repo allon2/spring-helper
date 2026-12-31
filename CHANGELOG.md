@@ -1,5 +1,16 @@
 # What's New
 
+## 0.1.1 (2026-12-31)
+
+### Features
+
+- **Custom schema URLs seed the LemMinX cache** — opening or saving a Spring XML whose `xsi:schemaLocation` names a custom namespace (e.g. `http://www.dragon.cn/schema/actor.xsd`) finds the project's own XSD (`META-INF/actor.xsd`, `targetNamespace` verified) and writes it into `~/.lemminx/cache` under the URL's layout. The IDE's XML language server then validates against the local copy instead of failing with `DownloadProblem: 404 Not Found` for URLs that have no HTTP endpoint. Needs the optional `fs.write:~/.lemminx/cache` permission; `spring.schemas` mappings of the project seed the same way.
+- **Ctrl+Click on a schema URL opens the project's XSD** — in a beans XML, Ctrl+Click on a custom `xsi:schemaLocation` URL jumps to the project's `META-INF/*.xsd` (same file-name search and `targetNamespace` check as the cache seeding). The resolution runs through the definition provider, which outranks the editor's own document links — a click never opens the browser, even though the XML language server underlines the URL for its http target.
+
+### Bug fixes
+
+- **Definition no longer crashes inside CJK comments** — the definition provider's diagnostic log sliced `cursor - 20` bytes, which panicked when the click sat after a multi-byte character (e.g. `<!-- 查询工作流信息 -->`): `start byte index … is not a char boundary`. The slice start now walks back to the nearest char boundary.
+
 ## 0.1.0 (2026-12-30)
 
 First release by allon2. Based on the upstream `aritti.spring-beans` 0.5.0 code (MIT, © Arnaud RITTI), renamed to **Spring Helper** (id `allon2.spring-helper`) and hardened for the local toolchain (OpenIDEA 0.1.63/0.1.64, Windows) and large projects.
@@ -28,3 +39,8 @@ First release by allon2. Based on the upstream `aritti.spring-beans` 0.5.0 code 
 
 - Built against the `openidea-plugin` SDK tag `v0.1.62` (engines `^1.14`); the version line restarts at 0.1.0; author and change notes switch to allon2.
 - `cargo test`: 430 tests against the SDK's mock host, covering logic, budget behaviour, XML guardrails and generation previews.
+
+## 0.1.1 infrastructure
+
+- `cargo test`: 444 tests (adds schema URL span extraction, URL→XSD resolution and char-boundary cases).
+- `plugin.toml` engines stay `^1.18`; the optional capability list gains `fs.write:~/.lemminx/cache`.

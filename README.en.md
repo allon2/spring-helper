@@ -68,8 +68,19 @@ Go to Definition follows these links:
 - `@ImportResource`, `@PropertySource` and `<import>` to the file of that name.
 - `@ComponentScan` and `<component-scan>` packages to a package declaration.
 - `@Value("${key}")` to the key in `application*.properties` or `.yml`.
+- A custom `xsi:schemaLocation` URL in beans XML (such as `http://www.dragon.cn/schema/actor.xsd`) to the project's own `META-INF/*.xsd` — found by file name with the XSD's `targetNamespace` verified; a click anywhere on the URL jumps, it never opens the browser.
 
 Classes in `META-INF/spring.handlers` and files in `spring.schemas` are checked against the project.
+
+### Seed the IDE's XML schema cache
+
+The XSD of a custom namespace often has no HTTP endpoint, so the IDE's XML language server (LemMinX) fails to download it by URL with `DownloadProblem: 404 Not Found`. When you open or save a beans XML, the plugin:
+
+1. takes the custom URLs from `xsi:schemaLocation` (built-in Spring/w3.org namespaces are left alone);
+2. finds the same-named `META-INF/*.xsd` in the project and checks that its `targetNamespace` matches the URL's namespace;
+3. writes the XSD into `~/.lemminx/cache` under the URL's layout, and seeds the project's `spring.schemas` mappings the same way.
+
+The namespace then validates against the local copy and the red marker goes away. This needs the optional `fs.write:~/.lemminx/cache` permission; without it the seeding stays silent and everything else works.
 
 ### Hover
 
@@ -217,6 +228,7 @@ Optional permissions are off until you allow them in Settings › Plugins › Sp
 | `editor.write` | The **Generate …** commands and **Move Annotation String to Property** changing the Java source. | The commands show a warning and add nothing. |
 | `project.write` | **Move Annotation String to Property** adding the key to the `.properties` file. | The command shows a warning and changes nothing. |
 | `storage` | Remembering active profiles and the list of project files across restarts. | **Change Active Spring Profiles** can't save your choice. The file list is rebuilt in memory after each restart. |
+| `fs.write:~/.lemminx/cache` | Seeding the IDE's XML schema cache with the project's custom-namespace XSDs (see "Seed the IDE's XML schema cache"). | Custom-namespace schemas are still downloaded by URL and fail with 404 when there is no endpoint; XSD navigation keeps working. |
 
 ## Troubleshooting
 
@@ -235,6 +247,7 @@ Optional permissions are off until you allow them in Settings › Plugins › Sp
 | **Change Active Spring Profiles** fails to save | Allow `storage` in Settings › Plugins › Spring Helper. |
 | A **Generate …** command says "Open a Java class first." or "The open file has no class to add to." | Put the caret in a Java class inside the project. |
 | ⌥⏎ › **Use constructor injection** isn't offered | It isn't offered when the class has several constructors, `@Autowired` setters or a body the plugin can't parse. |
+| A beans XML shows `DownloadProblem … 404 Not Found` (custom namespace) | Allow `fs.write:~/.lemminx/cache` in Settings › Plugins › Spring Helper, then reopen or save the XML so the plugin seeds the cache; or check that a same-named `META-INF/*.xsd` exists in the project and its `targetNamespace` matches the URL's namespace. |
 | The gutter lists a bean that wouldn't be active | Beans from libraries and most `@ConditionalOn…` conditions aren't evaluated. Check the bean's conditions yourself. |
 | An unresolved-reference warning is wrong | The bean likely comes from a library. Turn off **Warn about names and files no project source defines…**. |
 
@@ -317,7 +330,13 @@ A `spel` language with no filename/extension associations and a bounded lexical 
 
 ### Capabilities
 
-Required: `project.read`, `editor.read`. Optional: `events`, `editor.write`, `storage`. Degraded optional grants keep the plugin working without persistence or editor writes.
+Required: `project.read`, `editor.read`. Optional: `events`, `editor.write`, `storage`, `project.write`, `fs.write:~/.lemminx/cache` (seeding the LemMinX cache with the local XSDs of project `META-INF/spring.schemas` mappings and custom `xsi:schemaLocation` URLs, removing the schema download errors of custom namespaces). Degraded optional grants keep the plugin working without persistence, editor writes or schema-cache seeding.
+
+### Schema seeding and XSD navigation
+
+The seeding path (`schema_seed`): from XML open/save events, a beans document's `xsi:schemaLocation` yields its URL pairs; built-in prefixes (`www.springframework.org`, `w3.org`, `urn:`) are skipped. Each custom URL: `find_files("**/META-INF/<file name>")` takes up to 8 candidates, each XSD is read (512 KiB bound) and its `targetNamespace` checked to start with the URL's namespace; the first hit is written to `cache_path(url)` — the `~/.lemminx/cache/http/www.dragon.cn/schema/actor.xsd` layout — and a failure stays silent. `spring.schemas` mappings (`=`, whitespace and comment forms, leading `/`) seed through the same path; duplicate URLs keep the first mapping. Host writes outside the cache directory are denied by the `fs.write` scope and degrade quietly.
+
+XSD navigation enters at the definition provider: a caret inside a custom URL's byte span (the same `custom` filter as the seeding) resolves the project XSD and returns its path; one `find_files` plus one file read under the 2 s navigation budget. The host merges definition before document links, so the click never falls through to LemMinX's http target; a URL the project does not carry is left alone and the editor's own resolution applies. The document-links channel (50 ms soft timeout) does not run the reverse lookup and only serves `class=` links — 50 ms cannot fit a tree search, a consequence of the host's merge order (LemMinX links first) as of 2026-12-31; schema URL links are deliberately not offered there.
 
 ### Not implemented
 

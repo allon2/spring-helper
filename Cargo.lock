@@ -106,7 +106,7 @@ dependencies = [
 
 [[package]]
 name = "openidea-plugin-allon2-spring-helper"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "openidea-plugin",
  "quick-xml",
@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "spring-text"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "openidea-plugin",
  "quick-xml",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "ui-kit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "openidea-plugin",
  "serde",

@@ -5,7 +5,8 @@ Spring Helper — OpenIDEA 的 Spring Bean 导航与检查插件。
 - **识别哪些 Bean** — 构造型注解类(`@Service`、`@Component` 等)、带名称与别名的 `@Bean` 方法、Spring Data 仓库、XML `<bean>` 定义与 `<alias>` 条目;`@Primary`、`@Profile`、`<beans profile>`、`@Qualifier` 都会考虑。被源码即可判定为假的 `@ConditionalOnProperty`、`@Profile`、`@ConditionalOnMissingBean` 关闭的 Bean 显示为**不活跃(条件)**并从候选中剔除。
 - **补全并导航 Bean 名** — 在 `@Qualifier`、`@Named`、`@Resource(name)`、`@DependsOn`、`getBean("…")`、XML 引用与 SpEL `@bean` 引用里;XML `class` 属性补全并跳转到项目类,`<property name>` 跳到 setter。
 - **SpEL 与 AspectJ** — 缓存/事件 key 与 condition 里的 `#参数` 补全,`@Value` 与 Spring XML 表达式里的 SpEL 关键字与上下文变量补全;`@Pointcut`/`@Before`/`@After…`/`@Around` 里设计器与命名切点的补全和导航,以及 `bean(…)` 里的 Bean 名。
-- **跳到相关文件** — `@Profile`/`<beans profile>` 到 `application-<profile>.*`,`@ImportResource`/`@PropertySource`/`<import>` 到同名文件,`@ComponentScan` 包到包声明,`@Value("${key}")` 到 `application*.properties`/`.yml` 里的键。
+- **跳到相关文件** — `@Profile`/`<beans profile>` 到 `application-<profile>.*`,`@ImportResource`/`@PropertySource`/`<import>` 到同名文件,`@ComponentScan` 包到包声明,`@Value("${key}")` 到 `application*.properties`/`.yml` 里的键,Ctrl+点击 beans XML 里自定义的 `xsi:schemaLocation` URL 跳到项目自有的 `META-INF/*.xsd`(校验 targetNamespace)。
+- **预置 IDE 的 XML schema 缓存** — 自定义 `schemaLocation` URL 与项目 `spring.schemas` 映射解析到项目的 XSD 并写入 `~/.lemminx/cache`,XML 语言服务器用本地副本校验,不再报 404(可选权限 `fs.write:~/.lemminx/cache`)。
 - **输入时发现问题** — 字段注入(带"使用构造器注入"快速修复)、代理陷阱(`@Transactional`/`@Async`/`@Cacheable` 在 private/final/static 方法上)、重复 Bean 名、生命周期方法、`@Scheduled`/`@Async`、缓存注解、注入注解、`@Profile` 语法、AOP、Spring XML 与 Kotlin 检查——每组可单独关闭。
 - **Spring Beans 工具窗口**(右侧栏) — 按类型分组的 **Beans**、谁依赖谁的 **Graph**(聚焦 Bean 及其邻居,或按名查找)、可后台运行且可重复的 **Check Spring Configuration** **Report**。
 - **Search Everywhere** — **Spring Beans** 标签页按名称、种类或类型查找 Bean 并打开声明。

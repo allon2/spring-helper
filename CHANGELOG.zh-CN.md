@@ -1,5 +1,16 @@
 # 更新日志
 
+## 0.1.1(2026-12-31)
+
+### 新特性
+
+- **自定义 schema URL 预置 LemMinX 缓存** — 打开或保存 `xsi:schemaLocation` 里有自定义命名空间的 Spring XML(如 `http://www.dragon.cn/schema/actor.xsd`)时,插件找到项目自有的 XSD(`META-INF/actor.xsd`,校验 `targetNamespace`)并按 URL 的目录布局写入 `~/.lemminx/cache`。IDE 的 XML 语言服务器随后用本地副本做校验,不再对没有 HTTP 端点的 URL 报 `DownloadProblem: 404 Not Found`。需要可选权限 `fs.write:~/.lemminx/cache`;项目的 `spring.schemas` 映射同样照此预置。
+- **Ctrl+点击 schema URL 打开项目的 XSD** — 在 beans XML 里,Ctrl+点击自定义的 `xsi:schemaLocation` URL 跳到项目的 `META-INF/*.xsd`(与缓存预置同一套文件名搜索 + `targetNamespace` 校验)。解析走 definition provider——它的优先级高于编辑器自带的文档链接,点击绝不会打开浏览器,尽管 XML 语言服务器也把这个 URL 下划线为 http 目标。
+
+### 修复
+
+- **definition 不再在中文注释里崩溃** — definition provider 的诊断日志按 `cursor - 20` 字节切片,点击落在多字节字符之后(如 `<!-- 查询工作流信息 -->`)时 panic:`start byte index … is not a char boundary`。现在切片起点回退到最近的字符边界。
+
 ## 0.1.0(2026-12-30)
 
 allon2 首个发布版本。基于上游 `aritti.spring-beans` 0.5.0(MIT,© Arnaud RITTI)代码,重命名为 **Spring Helper**(id `allon2.spring-helper`),并针对本地工具链(OpenIDEA 0.1.63/0.1.64,Windows)与大项目场景做了稳定性加固。
@@ -28,3 +39,8 @@ allon2 首个发布版本。基于上游 `aritti.spring-beans` 0.5.0(MIT,© Arna
 
 - 用 `openidea-plugin` SDK `v0.1.62` 标签构建(engines `^1.14`);版本线从 0.1.0 重新起号;作者与更新说明改为 allon2。
 - `cargo test`:430 个测试(SDK mock host),覆盖逻辑、预算行为、XML 护栏与生成预览。
+
+## 0.1.1 基础设施
+
+- `cargo test`:444 个测试(新增 schema URL 区间提取、URL→XSD 解析与字符边界用例)。
+- `plugin.toml` engines 保持 `^1.18`;可选能力新增 `fs.write:~/.lemminx/cache`。

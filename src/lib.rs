@@ -23,6 +23,7 @@ mod locator;
 use locator::BeanSite;
 mod model;
 mod resources;
+mod schema_seed;
 mod search;
 mod sites;
 mod spel;
@@ -1032,6 +1033,20 @@ impl Providers for Navigator {
         let Some(cursor) = offset(&doc.text, at) else {
             return Vec::new();
         };
+        // A Ctrl+Click on a custom XSD URL of `xsi:schemaLocation` opens the
+        // project's own schema file. Definition outranks the editor's document
+        // links (those only fire when this answers empty), so the click does
+        // not fall through to LemMinX's http target; the 2 s navigation budget
+        // absorbs the `find_files` the resolution needs, which the 50 ms link
+        // budget never could.
+        if doc.path.ends_with(".xml")
+            && let Some((.., url)) = schema_seed::url_span_at(&doc.text, cursor)
+            && let Some(project) = host::project_of(&doc.path)
+            && let Some(path) = schema_seed::resolve_url(&project, &url)
+        {
+            host::log(LogLevel::Info, &format!("definition: schema {url} -> {path}"));
+            return vec![Location { path, range: Range { start: Position::default(), end: Position::default() } }];
+        }
         let property = xml_class_checks::property_site(&doc.text, cursor);
         let bean_decl = doc.path.ends_with(".xml").then(|| xml_class_checks::bean_decl_site(&doc.text, cursor)).flatten();
         let hit = sites::at(hits(doc), cursor);
@@ -1039,7 +1054,11 @@ impl Providers for Navigator {
             let kind = match &hit { Some(h) => format!("{:?}", h.site), None => "none".to_owned() };
             let els = spring_text::xml::elements(&doc.text);
             let all = sites::xml(&doc.text);
-            let around: String = doc.text[cursor.saturating_sub(20)..cursor.min(doc.text.len())].chars().filter(|c| !c.is_control()).collect();
+            // The slice bounds are char boundaries: `cursor` is one (SDK
+            // `offset`), and a raw `- 20` bytes would panic inside a CJK
+            // character, so the start walks back to the nearest boundary.
+            let from = { let s = cursor.saturating_sub(20); (s..=cursor).rev().find(|i| doc.text.is_char_boundary(*i)).unwrap_or(cursor) };
+            let around: String = doc.text[from..cursor.min(doc.text.len())].chars().filter(|c| !c.is_control()).collect();
             let line_text = doc.text.lines().nth(at.line as usize).unwrap_or("").chars().take(90).collect::<String>();
             let decl = bean_decl.as_ref().map(|(c, f, t)| format!("class={c} bytes={f}..{t}")).unwrap_or_else(|| "none".into());
             host::log(LogLevel::Info, &format!("definition: {} at {}:{} hit={kind} root={:?} hits={} around={around:?} line={line_text:?} decl=[{decl}]", doc.path, at.line, at.character, xml::root(&els), all.len()));
@@ -1609,6 +1628,22 @@ impl LanguageFeatures for Navigator {
             out.push(DocumentLink { range: range(&doc.text, attr.value_at, attr.value_end), target: path.clone() });
             detail.push(format!("{class} -> {path}"));
         }
+        // The `xsi:schemaLocation` URLs of custom namespaces link to the
+        // project's own XSD: the same file-name search and targetNamespace
+        // check the cache seeding runs. Each lookup is one `find_files` and a
+        // file read; there are few URLs per beans file, and a custom URL the
+        // project does not carry simply stays unlinked.
+        for (from, to, url) in schema_seed::schema_location_url_spans(&doc.text) {
+            if Instant::now() >= deadline {
+                break;
+            }
+            if let Some(path) = schema_seed::resolve_url(&project, &url) {
+                out.push(DocumentLink { range: range(&doc.text, from, to), target: path });
+                detail.push(format!("{url} -> schema"));
+            } else {
+                unresolved.push(url);
+            }
+        }
         self.locator.set_deadline(None);
         self.locator.set_allow_search(true);
         host::log(LogLevel::Info, &format!("document-links: {} at {} -> {} linked, unresolved={unresolved:?} paths={detail:?}", doc.path, doc.version, out.len()));
@@ -1783,6 +1818,20 @@ impl Plugin for Navigator {
         let mut changes = BTreeMap::new();
         let mut warm = BTreeMap::new();
         let mut count = 0usize;
+        // A saved or opened `spring.schemas` re-seeds the LemMinX cache before
+        // the index work: the seed has its own small budget, and the mapping
+        // files themselves are not bean sources (cache::source is false below).
+        for event in events.iter().take(257) {
+            match event {
+                Event::FileOpened(path) | Event::FileSaved(path) => schema_seed::seed_on_event(path),
+                Event::FilesChanged(batch) => {
+                    for path in batch.modified.iter().take(8) {
+                        schema_seed::seed_on_event(path);
+                    }
+                }
+                _ => {}
+            }
+        }
         for event in events.iter().take(257) {
             let (paths, removed, opened): (Box<dyn Iterator<Item = &str>>, bool, bool) = match event {
                 Event::FileOpened(path) => (Box::new(std::iter::once(path.as_str())), false, true),
@@ -1882,6 +1931,7 @@ impl Plugin for Navigator {
                 let project = ctx.project().ok_or("Open a project first.")?;
                 self.indexes.reset_project(&project);
                 let state = self.scan_project(&project);
+                schema_seed::seed_project(&project);
                 refresh_beans_view();
                 let complete = self.indexes.cached(&project).is_some_and(|index| index.complete());
                 Ok(Some(if complete { "Spring Beans finished reindexing this project.".into() } else { state }))
