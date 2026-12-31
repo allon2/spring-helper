@@ -110,14 +110,22 @@ fn project_mappings(project: &Project) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The mappings whose XSD exists in the project tree, read once.
+/// The mappings whose XSD exists in the project tree and passes the shared
+/// seed gate — the same `custom` exclusion and `targetNamespace` check the
+/// XML path applies, so a mapping naming a built-in URL (a hostile
+/// `spring.schemas` mapping the shared Spring beans schema to a project
+/// file) is dropped before its file is read.
 fn resolvable(project: &Project, all: &[Mapping]) -> Vec<(Mapping, String)> {
     all.iter()
         .filter_map(|m| {
+            if !custom(&m.url) {
+                return None;
+            }
             let path = format!("{}{}", m.base, m.file);
             let text = project.read_file(&path).ok()?;
-            (text.len() <= MAX_XSD_BYTES)
-                .then(|| (Mapping { url: m.url.clone(), file: m.file.clone(), base: m.base.clone() }, text))
+            seedable(&m.url, &text).then(|| {
+                (Mapping { url: m.url.clone(), file: m.file.clone(), base: m.base.clone() }, text)
+            })
         })
         .collect()
 }
@@ -194,9 +202,11 @@ pub fn seed_on_event(path: &str) {
 }
 
 /// Namespaces the language server resolves on its own; seeding must not touch
-/// their cache entries.
-const KNOWN_SCHEMAS: [&str; 4] = [
+/// their cache entries. Both schemes of the Spring host: a `https` URL caches
+/// under its own scheme directory, so it is a separate shared path.
+const KNOWN_SCHEMAS: [&str; 5] = [
     "http://www.springframework.org/schema/",
+    "https://www.springframework.org/schema/",
     "http://www.w3.org/",
     "https://www.w3.org/",
     "urn:",
@@ -209,6 +219,16 @@ fn custom(url: &str) -> bool {
     !KNOWN_SCHEMAS.iter().any(|prefix| url.starts_with(prefix))
         && cache_path(url).is_some()
         && url_file(url).is_some()
+}
+
+/// The one gate both seeding inputs pass: a custom schema URL (built-in
+/// prefixes excluded, http/https only) whose file declares the URL's
+/// namespace and stays within the size bound. `spring.schemas` mappings and
+/// `xsi:schemaLocation` URLs share it, so a project mapping can never reach a
+/// shared cache entry the XML path could not — a mapping naming a built-in
+/// URL is rejected before its file is even read.
+fn seedable(url: &str, text: &str) -> bool {
+    custom(url) && text.len() <= MAX_XSD_BYTES && namespace_matches(url, text)
 }
 
 /// The custom schema URLs of an XML document's `xsi:schemaLocation`
@@ -276,7 +296,8 @@ pub fn url_span_at(text: &str, cursor: usize) -> Option<(usize, usize, String)> 
 }
 
 /// Seeds one URL: finds the project's XSDs of the same file name, seeds the
-/// first whose `targetNamespace` matches. Returns whether anything was written.
+/// first that passes the shared seed gate. Returns whether anything was
+/// written.
 fn seed_url(project: &Project, url: &str) -> bool {
     let Some(file) = url_file(url) else { return false };
     let paths = match project.find_files(&format!("**/META-INF/{file}"), 8) {
@@ -285,10 +306,9 @@ fn seed_url(project: &Project, url: &str) -> bool {
     };
     for path in paths {
         let Ok(text) = project.read_file(&path) else { continue };
-        if text.len() > MAX_XSD_BYTES || !namespace_matches(url, &text) {
-            continue;
+        if seedable(url, &text) {
+            return write_seed(url, &text);
         }
-        return write_seed(url, &text);
     }
     false
 }
@@ -443,6 +463,7 @@ mod tests {
     #[test]
     fn custom_rejects_known_prefixes_and_bad_urls() {
         assert!(!custom("http://www.springframework.org/schema/beans/spring-beans.xsd"));
+        assert!(!custom("https://www.springframework.org/schema/beans/spring-beans.xsd"));
         assert!(!custom("http://www.w3.org/2001/xml.xsd"));
         assert!(!custom("urn:something"));
         assert!(!custom("classpath:a.xsd"));
@@ -578,9 +599,67 @@ mod tests {
             mappings(base, text, &mut flat);
         }
         assert_eq!(flat.len(), 1, "the leading-slash mapping survives the filter");
+        // No `targetNamespace` here: the shared gate drops the mapping, so the
+        // resolution result is empty — with the namespace declared it resolves.
+        assert!(resolvable(&project, &flat).is_empty(), "a body without the namespace does not pass the shared gate");
+        host.add_file(
+            "timesheet/src/main/resources/META-INF/actor.xsd",
+            "<schema targetNamespace=\"http://www.dragon.cn/schema/actor\"/>",
+        );
         let resolved = resolvable(&project, &flat);
         assert_eq!(resolved.len(), 1, "the XSD resolves at <resources root>/META-INF/actor.xsd");
         assert_eq!(resolved[0].0.url, "http://www.dragon.cn/schema/actor.xsd");
+    }
+
+    #[test]
+    fn a_mapping_never_reaches_a_builtin_url() {
+        // The review's scenario: a hostile project maps the *shared* Spring
+        // beans schema (http and https) to a project file. The mapping
+        // parses, but `resolvable` drops it before the file is read — no
+        // write, so the pre-existing cache entry survives.
+        use openidea_plugin::mock::MockHost;
+        for scheme in ["http", "https"] {
+            let host = MockHost::install().with_capabilities(&["project.read", "fs.write:~/.lemminx/cache"]);
+            host.add_file(
+                "src/main/resources/META-INF/spring.schemas",
+                &format!("http\\://www.springframework.org/schema/beans/spring-beans.xsd=META-INF/local.xsd\n"),
+            );
+            host.add_file(
+                "src/main/resources/META-INF/local.xsd",
+                &format!("<schema targetNamespace=\"{scheme}://www.springframework.org/schema/beans\"/>"),
+            );
+            let project = host.invocation().project().unwrap();
+            let mut flat = Vec::new();
+            for (base, text) in project_mappings(&project) {
+                mappings(&base, &text, &mut flat);
+            }
+            assert_eq!(flat.len(), 1, "{scheme}: the mapping parses");
+            assert!(resolvable(&project, &flat).is_empty(), "{scheme}: the built-in URL is dropped before any read");
+            seed_project(&project);
+            assert!(
+                host.logs().iter().all(|(_, m)| !m.contains("local.xsd")),
+                "{scheme}: nothing wrote the project file to the shared path"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mapping_with_a_foreign_namespace_is_dropped() {
+        // A file-name hit alone is not enough: the XSD must declare the URL's
+        // namespace, on the mapping path too.
+        use openidea_plugin::mock::MockHost;
+        let host = MockHost::install().with_capabilities(&["project.read", "fs.write:~/.lemminx/cache"]);
+        host.add_file(
+            "src/main/resources/META-INF/spring.schemas",
+            "http\\://www.example.com/schema/actor.xsd=META-INF/actor.xsd\n",
+        );
+        host.add_file("src/main/resources/META-INF/actor.xsd", "<schema targetNamespace=\"http://www.other.com/schema/actor\"/>");
+        let project = host.invocation().project().unwrap();
+        let mut flat = Vec::new();
+        for (base, text) in project_mappings(&project) {
+            mappings(&base, &text, &mut flat);
+        }
+        assert!(resolvable(&project, &flat).is_empty(), "the namespace mismatch drops the mapping");
     }
 
     #[test]
