@@ -41,15 +41,23 @@ struct Mapping {
 }
 
 /// The cache path LemMinX derives from a `http(s)://host/path` URL. Only the
-/// canonical spelling passes: the host sandbox normalizes redundant
-/// separators, so a URL like `http://host//schema/beans/spring-beans.xsd`
+/// canonical, unambiguous ASCII spelling passes. The host sandbox normalizes
+/// redundant separators, so a URL like `http://host//schema/beans/spring-beans.xsd`
 /// would land on `…/cache/http/host/schema/beans/spring-beans.xsd` — the
 /// shared entry of a built-in schema behind a spelling the prefix exclusion
-/// cannot see. `//`, a missing host, a trailing separator and empty segments
-/// are refused instead of cleaned.
+/// cannot see; `//`, a missing host, a trailing separator, empty and `.`
+/// segments are refused instead of cleaned. Non-ASCII bytes are refused too:
+/// on the hosts' case-insensitive volumes a Unicode case alias of a protected
+/// segment (`K` U+212A for `k`, `ſ` U+017F for `s`) names the same file as
+/// its ASCII spelling while no ASCII-folded comparison can see it, and
+/// percent-escapes (`%73` → `s`) normalize the same way. In-house schema URLs
+/// are ASCII; anything else is refused, not folded.
 fn cache_path(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     if !matches!(scheme, "http" | "https") || rest.is_empty() {
+        return None;
+    }
+    if !rest.is_ascii() {
         return None;
     }
     let (host, path) = rest.split_once('/')?;
@@ -58,6 +66,7 @@ fn cache_path(url: &str) -> Option<String> {
         || path.ends_with('/')
         || path.contains("//")
         || path.contains("..")
+        || path.contains('%')
         || host.contains(['\\', '?', '#'])
         || path.contains(['\\', '?', '#'])
         || path.split('/').any(|segment| segment.is_empty() || segment == ".")
@@ -224,11 +233,10 @@ const KNOWN_CACHE_PREFIXES: [&str; 4] = [
     "~/.lemminx/cache/https/www.w3.org/",
 ];
 
-/// The comparison the cache-path exclusion uses: ASCII case-folded. The
-/// hosts' default volumes (Windows NTFS, macOS APFS/HFS+) match files
-/// case-insensitively, so `www.Springframework.org` lands on the shared
-/// entry's file exactly as the lower-case spelling would; the fold covers the
-/// whole protected prefix, `schema/` included.
+/// The comparison the cache-path exclusion uses: ASCII case-folded. With
+/// non-ASCII refused at `cache_path`, an ASCII fold cannot miss an alias —
+/// any byte that would fold into a protected segment's spelling is already
+/// gone.
 fn fold(path: &str) -> String {
     path.chars().map(|c| c.to_ascii_lowercase()).collect()
 }
@@ -430,6 +438,11 @@ mod tests {
         assert_eq!(cache_path("http://example.com/./a.xsd"), None);
         assert_eq!(cache_path("http://example.com/../secret"), None);
         assert_eq!(cache_path("http://example.com/a\\b.xsd"), None);
+        // Non-ASCII and percent-escapes: they normalize on the hosts' volumes
+        // and in URL decoding into spellings no ASCII comparison can match.
+        assert_eq!(cache_path("http://www.springframewor\u{212A}.org/schema/beans/spring-beans.xsd"), None);
+        assert_eq!(cache_path("http://www.springframework.org/\u{017F}chema/beans/spring-beans.xsd"), None);
+        assert_eq!(cache_path("http://www.example.com/%73chema/a.xsd"), None);
     }
 
     #[test]
@@ -760,6 +773,46 @@ mod tests {
                 assert!(
                     host.logs().iter().all(|(_, m)| !m.contains("local.xsd")),
                     "{scheme} {host_alias}: no write attempted"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_unicode_case_alias_never_reaches_a_write() {
+        // The fourth review's aliases: `K` U+212A (Kelvin sign) for `k` in the
+        // host and `ſ` U+017F (long s) for `s` in the path. On the hosts'
+        // case-insensitive volumes both name the shared entry's file, and an
+        // ASCII fold leaves them unchanged. `cache_path` refuses every
+        // non-ASCII URL outright, so the mapping — with the official entry
+        // preloaded — attempts no write on open, save or reindex, under
+        // either scheme, in the mapping key and the fixture's targetNamespace
+        // alike.
+        use openidea_plugin::mock::MockHost;
+        const SHARED: &str = "~/.lemminx/cache/http/www.springframework.org/schema/beans/spring-beans.xsd";
+        for scheme in ["http", "https"] {
+            for (url, alias) in [
+                (format!("{scheme}://www.springframewor\u{212A}.org/schema/beans/spring-beans.xsd"), "Kelvin host"),
+                (format!("{scheme}://www.springframework.org/\u{017F}chema/beans/spring-beans.xsd"), "long-s path"),
+            ] {
+                let host = MockHost::install().with_capabilities(&["project.read", "fs.write:~/.lemminx/cache"]);
+                host.add_external_file(SHARED, "OFFICIAL MARKER");
+                host.add_file(
+                    "src/main/resources/META-INF/spring.schemas",
+                    &format!("{}=META-INF/local.xsd\n", url.replace("://", "\\://")),
+                );
+                host.add_file(
+                    "src/main/resources/META-INF/local.xsd",
+                    &format!("<schema targetNamespace=\"{scheme}://www.springframework.org/schema/beans\"/>"),
+                );
+                let project = host.invocation().project().unwrap();
+                assert!(!custom(&url), "{scheme} {alias}: the Unicode alias is not custom");
+                assert_eq!(cache_path(&url), None, "{scheme} {alias}: non-ASCII is refused outright");
+                seed_on_event("/project/src/main/resources/META-INF/spring.schemas");
+                seed_project(&project);
+                assert!(
+                    host.logs().iter().all(|(_, m)| !m.contains("local.xsd")),
+                    "{scheme} {alias}: no write attempted"
                 );
             }
         }
