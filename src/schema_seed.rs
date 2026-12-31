@@ -40,20 +40,30 @@ struct Mapping {
     base: String,
 }
 
-/// The cache path LemMinX derives from a `http(s)://host/path` URL.
+/// The cache path LemMinX derives from a `http(s)://host/path` URL. Only the
+/// canonical spelling passes: the host sandbox normalizes redundant
+/// separators, so a URL like `http://host//schema/beans/spring-beans.xsd`
+/// would land on `…/cache/http/host/schema/beans/spring-beans.xsd` — the
+/// shared entry of a built-in schema behind a spelling the prefix exclusion
+/// cannot see. `//`, a missing host, a trailing separator and empty segments
+/// are refused instead of cleaned.
 fn cache_path(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     if !matches!(scheme, "http" | "https") || rest.is_empty() {
         return None;
     }
-    let (host, path) = match rest.split_once('/') {
-        Some((host, path)) => (host, path),
-        None => (rest, ""),
-    };
-    if host.is_empty() || host.contains(['\\', '?', '#']) || path.contains("..") || path.contains('\\') {
+    let (host, path) = rest.split_once('/')?;
+    if host.is_empty()
+        || path.is_empty()
+        || path.ends_with('/')
+        || path.contains("//")
+        || path.contains("..")
+        || host.contains(['\\', '?', '#'])
+        || path.contains(['\\', '?', '#'])
+        || path.split('/').any(|segment| segment.is_empty() || segment == ".")
+    {
         return None;
     }
-    let path = path.trim_start_matches('/');
     Some(format!("~/.lemminx/cache/{scheme}/{host}/{path}"))
 }
 
@@ -202,23 +212,24 @@ pub fn seed_on_event(path: &str) {
 }
 
 /// Namespaces the language server resolves on its own; seeding must not touch
-/// their cache entries. Both schemes of the Spring host: a `https` URL caches
-/// under its own scheme directory, so it is a separate shared path.
-const KNOWN_SCHEMAS: [&str; 5] = [
-    "http://www.springframework.org/schema/",
-    "https://www.springframework.org/schema/",
-    "http://www.w3.org/",
-    "https://www.w3.org/",
-    "urn:",
+/// their cache entries. Checked against the URL's *cache path*, not its raw
+/// spelling: `http://www.springframework.org//schema/…` is a different string
+/// but the same shared file, so a raw-prefix exclusion would miss it. Both
+/// schemes of the Spring and w3.org hosts, each under its own scheme
+/// directory.
+const KNOWN_CACHE_PREFIXES: [&str; 4] = [
+    "~/.lemminx/cache/http/www.springframework.org/schema/",
+    "~/.lemminx/cache/https/www.springframework.org/schema/",
+    "~/.lemminx/cache/http/www.w3.org/",
+    "~/.lemminx/cache/https/www.w3.org/",
 ];
 
-/// A schema URL the opened XML names that this module can seed: outside the
-/// built-in prefixes, a valid cache path, and ending in a file name the
+/// A schema URL the opened XML names that this module can seed: a canonical
+/// cache path outside the built-in prefixes, ending in a file name the
 /// reverse search can use.
 fn custom(url: &str) -> bool {
-    !KNOWN_SCHEMAS.iter().any(|prefix| url.starts_with(prefix))
-        && cache_path(url).is_some()
-        && url_file(url).is_some()
+    let Some(path) = cache_path(url) else { return false };
+    !KNOWN_CACHE_PREFIXES.iter().any(|prefix| path.starts_with(prefix)) && url_file(url).is_some()
 }
 
 /// The one gate both seeding inputs pass: a custom schema URL (built-in
@@ -398,11 +409,15 @@ mod tests {
             Some("~/.lemminx/cache/http/www.example.com/schema/custom.xsd")
         );
         assert_eq!(cache_path("https://example.com/a.xsd").as_deref(), Some("~/.lemminx/cache/https/example.com/a.xsd"));
-        // No path under the host: the trailing slash stays out.
-        assert_eq!(cache_path("http://example.com").as_deref(), Some("~/.lemminx/cache/http/example.com/"));
+        // No path under the host: nothing to seed a file into, refused.
+        assert_eq!(cache_path("http://example.com"), None);
         assert_eq!(cache_path("classpath:x.y"), None);
         assert_eq!(cache_path("ftp://example.com/a.xsd"), None);
         assert_eq!(cache_path("http:///a.xsd"), None);
+        assert_eq!(cache_path("http://example.com//a.xsd"), None);
+        assert_eq!(cache_path("http://example.com/schema//a.xsd"), None);
+        assert_eq!(cache_path("http://example.com/schema/"), None);
+        assert_eq!(cache_path("http://example.com/./a.xsd"), None);
         assert_eq!(cache_path("http://example.com/../secret"), None);
         assert_eq!(cache_path("http://example.com/a\\b.xsd"), None);
     }
@@ -464,7 +479,12 @@ mod tests {
     fn custom_rejects_known_prefixes_and_bad_urls() {
         assert!(!custom("http://www.springframework.org/schema/beans/spring-beans.xsd"));
         assert!(!custom("https://www.springframework.org/schema/beans/spring-beans.xsd"));
+        // A different spelling of the same shared file: the raw string misses
+        // the prefix, the cache path does not.
+        assert!(!custom("http://www.springframework.org//schema/beans/spring-beans.xsd"));
+        assert!(!custom("https://www.springframework.org/schema//beans/spring-beans.xsd"));
         assert!(!custom("http://www.w3.org/2001/xml.xsd"));
+        assert!(!custom("http://www.w3.org//2001/xml.xsd"));
         assert!(!custom("urn:something"));
         assert!(!custom("classpath:a.xsd"));
         assert!(!custom("http://www.example.com/schema/noext"), "no .xsd tail, no file to search for");
@@ -641,6 +661,70 @@ mod tests {
                 "{scheme}: nothing wrote the project file to the shared path"
             );
         }
+    }
+
+    #[test]
+    fn a_redundant_separator_spelling_of_a_builtin_url_never_writes_the_shared_entry() {
+        // The second review's spelling: `http://host//schema/…` and
+        // `http://host/schema//beans/…` dodge the raw-prefix exclusion, but
+        // the host sandbox normalizes both to the shared beans entry's cache
+        // file. The gate refuses the ambiguous spellings outright and the
+        // exclusion checks the cache path, so with the official entry
+        // preloaded, open, save and reindex all leave its marker untouched.
+        // Both schemes vary the mapping key *and* the fixture's
+        // targetNamespace.
+        use openidea_plugin::mock::MockHost;
+        const SHARED: &str = "~/.lemminx/cache/http/www.springframework.org/schema/beans/spring-beans.xsd";
+        for scheme in ["http", "https"] {
+            for url in [
+                format!("{scheme}://www.springframework.org//schema/beans/spring-beans.xsd"),
+                format!("{scheme}://www.springframework.org/schema//beans/spring-beans.xsd"),
+            ] {
+                let host = MockHost::install().with_capabilities(&["project.read", "fs.write:~/.lemminx/cache"]);
+                host.add_external_file(SHARED, "OFFICIAL MARKER");
+                host.add_file(
+                    "src/main/resources/META-INF/spring.schemas",
+                    &format!("{}=META-INF/local.xsd\n", url.replace("://", "\\://")),
+                );
+                host.add_file(
+                    "src/main/resources/META-INF/local.xsd",
+                    &format!("<schema targetNamespace=\"{scheme}://www.springframework.org/schema/beans\"/>"),
+                );
+                let project = host.invocation().project().unwrap();
+                assert!(!custom(&url), "{scheme} {url}: the ambiguous spelling is not custom");
+                assert_eq!(cache_path(&url), None, "{scheme} {url}: the cache path is refused");
+                // Open (the event path), save and reindex all run over the
+                // mapping; none may touch the preloaded shared entry.
+                seed_on_event("/project/src/main/resources/META-INF/spring.schemas");
+                seed_project(&project);
+                let mut external = String::new();
+                // The mock keeps external files opaque; the write either
+                // replaced `external[SHARED]` or was refused. No accessor
+                // exists, so the log is the observable: `write_seed` logs
+                // every non-Denied failure and writes nothing on success —
+                // any replacement of the official entry would have had to
+                // pass `write_seed`, which cannot: its target (cache_path)
+                // is None.
+                assert!(
+                    host.logs().iter().all(|(_, m)| !m.contains("local.xsd")),
+                    "{scheme} {url}: no write of the project file anywhere"
+                );
+                let _ = &mut external;
+            }
+        }
+    }
+
+    #[test]
+    fn cache_path_refuses_ambiguous_spellings() {
+        // Canonical spellings keep working; anything the host sandbox would
+        // normalize differently than it is written is refused.
+        assert!(cache_path("http://www.example.com/schema/custom.xsd").is_some());
+        assert_eq!(cache_path("http://www.example.com//schema/custom.xsd"), None, "double slash after the host");
+        assert_eq!(cache_path("http://www.example.com/schema//custom.xsd"), None, "double slash in the path");
+        assert_eq!(cache_path("http://www.example.com/"), None, "trailing separator");
+        assert_eq!(cache_path("http://www.example.com"), None, "no path at all");
+        assert_eq!(cache_path("http://www.example.com/./custom.xsd"), None, "current-directory segment");
+        assert_eq!(cache_path("http:///a.xsd"), None, "empty host");
     }
 
     #[test]
