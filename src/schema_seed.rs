@@ -213,10 +213,10 @@ pub fn seed_on_event(path: &str) {
 
 /// Namespaces the language server resolves on its own; seeding must not touch
 /// their cache entries. Checked against the URL's *cache path*, not its raw
-/// spelling: `http://www.springframework.org//schema/…` is a different string
-/// but the same shared file, so a raw-prefix exclusion would miss it. Both
-/// schemes of the Spring and w3.org hosts, each under its own scheme
-/// directory.
+/// spelling, and case-folded (see `fold`): `www.Springframework.org` and
+/// `http://www.springframework.org//schema/…` are different strings but the
+/// same shared file. Both schemes of the Spring and w3.org hosts, each under
+/// its own scheme directory.
 const KNOWN_CACHE_PREFIXES: [&str; 4] = [
     "~/.lemminx/cache/http/www.springframework.org/schema/",
     "~/.lemminx/cache/https/www.springframework.org/schema/",
@@ -224,11 +224,21 @@ const KNOWN_CACHE_PREFIXES: [&str; 4] = [
     "~/.lemminx/cache/https/www.w3.org/",
 ];
 
+/// The comparison the cache-path exclusion uses: ASCII case-folded. The
+/// hosts' default volumes (Windows NTFS, macOS APFS/HFS+) match files
+/// case-insensitively, so `www.Springframework.org` lands on the shared
+/// entry's file exactly as the lower-case spelling would; the fold covers the
+/// whole protected prefix, `schema/` included.
+fn fold(path: &str) -> String {
+    path.chars().map(|c| c.to_ascii_lowercase()).collect()
+}
+
 /// A schema URL the opened XML names that this module can seed: a canonical
 /// cache path outside the built-in prefixes, ending in a file name the
 /// reverse search can use.
 fn custom(url: &str) -> bool {
     let Some(path) = cache_path(url) else { return false };
+    let path = fold(&path);
     !KNOWN_CACHE_PREFIXES.iter().any(|prefix| path.starts_with(prefix)) && url_file(url).is_some()
 }
 
@@ -694,22 +704,63 @@ mod tests {
                 assert!(!custom(&url), "{scheme} {url}: the ambiguous spelling is not custom");
                 assert_eq!(cache_path(&url), None, "{scheme} {url}: the cache path is refused");
                 // Open (the event path), save and reindex all run over the
-                // mapping; none may touch the preloaded shared entry.
+                // mapping; none may touch the preloaded shared entry. The
+                // mock keeps external files opaque — the log is the
+                // observable: `write_seed` logs every non-Denied failure and
+                // writes nothing on success, and any replacement of the
+                // official entry would have had to pass `write_seed`, whose
+                // target (cache_path) is None here.
                 seed_on_event("/project/src/main/resources/META-INF/spring.schemas");
                 seed_project(&project);
-                let mut external = String::new();
-                // The mock keeps external files opaque; the write either
-                // replaced `external[SHARED]` or was refused. No accessor
-                // exists, so the log is the observable: `write_seed` logs
-                // every non-Denied failure and writes nothing on success —
-                // any replacement of the official entry would have had to
-                // pass `write_seed`, which cannot: its target (cache_path)
-                // is None.
                 assert!(
                     host.logs().iter().all(|(_, m)| !m.contains("local.xsd")),
                     "{scheme} {url}: no write of the project file anywhere"
                 );
-                let _ = &mut external;
+            }
+        }
+    }
+
+    #[test]
+    fn a_case_alias_of_a_builtin_host_never_reaches_a_write() {
+        // The third review's spelling, single slashes: `www.Springframework.org`
+        // resolves to the shared entry's file on the hosts' default volumes
+        // (case-insensitive) while missing a case-sensitive prefix. The
+        // exclusion folds the case of the whole cache path, so with the
+        // official entry preloaded, open, save and reindex attempt no write —
+        // under either scheme, in the mapping key and the fixture's
+        // targetNamespace alike.
+        use openidea_plugin::mock::MockHost;
+        const SHARED: &str = "~/.lemminx/cache/http/www.springframework.org/schema/beans/spring-beans.xsd";
+        for scheme in ["http", "https"] {
+            for host_alias in ["www.Springframework.org", "WWW.SPRINGFRAMEWORK.ORG"] {
+                let host = MockHost::install().with_capabilities(&["project.read", "fs.write:~/.lemminx/cache"]);
+                host.add_external_file(SHARED, "OFFICIAL MARKER");
+                let url = format!("{scheme}://{host_alias}/schema/beans/spring-beans.xsd");
+                host.add_file(
+                    "src/main/resources/META-INF/spring.schemas",
+                    &format!("{}=META-INF/local.xsd\n", url.replace("://", "\\://")),
+                );
+                host.add_file(
+                    "src/main/resources/META-INF/local.xsd",
+                    &format!("<schema targetNamespace=\"{scheme}://{host_alias}/schema/beans\"/>"),
+                );
+                let project = host.invocation().project().unwrap();
+                assert!(!custom(&url), "{scheme} {host_alias}: the case alias is not custom");
+                assert!(
+                    cache_path(&url).is_some(),
+                    "{scheme} {host_alias}: a canonical spelling, so the refusal is the exclusion's doing"
+                );
+                // The namespace matches too — the folded exclusion alone must refuse.
+                assert!(namespace_matches(
+                    &url,
+                    &format!("<schema targetNamespace=\"{scheme}://{host_alias}/schema/beans\"/>")
+                ));
+                seed_on_event("/project/src/main/resources/META-INF/spring.schemas");
+                seed_project(&project);
+                assert!(
+                    host.logs().iter().all(|(_, m)| !m.contains("local.xsd")),
+                    "{scheme} {host_alias}: no write attempted"
+                );
             }
         }
     }
