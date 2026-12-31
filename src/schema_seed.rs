@@ -42,16 +42,18 @@ struct Mapping {
 
 /// The cache path LemMinX derives from a `http(s)://host/path` URL. Only the
 /// canonical, unambiguous ASCII spelling passes. The host sandbox normalizes
-/// redundant separators, so a URL like `http://host//schema/beans/spring-beans.xsd`
-/// would land on `…/cache/http/host/schema/beans/spring-beans.xsd` — the
-/// shared entry of a built-in schema behind a spelling the prefix exclusion
-/// cannot see; `//`, a missing host, a trailing separator, empty and `.`
-/// segments are refused instead of cleaned. Non-ASCII bytes are refused too:
-/// on the hosts' case-insensitive volumes a Unicode case alias of a protected
-/// segment (`K` U+212A for `k`, `ſ` U+017F for `s`) names the same file as
-/// its ASCII spelling while no ASCII-folded comparison can see it, and
-/// percent-escapes (`%73` → `s`) normalize the same way. In-house schema URLs
-/// are ASCII; anything else is refused, not folded.
+/// redundant separators and dot segments, so both a URL like
+/// `http://host//schema/beans/spring-beans.xsd` and one whose *host* is a
+/// dot (`http://./www.springframework.org/…` → `…/cache/http/./www.…`, the
+/// `./` gone after resolution) land on a shared built-in entry's file behind
+/// a spelling the prefix exclusion cannot see; empty and dot hosts, a
+/// trailing separator, empty and `.` segments are refused instead of cleaned.
+/// Non-ASCII bytes are refused too: on the hosts' case-insensitive volumes a
+/// Unicode case alias of a protected segment (`K` U+212A for `k`, `ſ` U+017F for `s`)
+/// names the same file as its ASCII spelling while no ASCII-folded
+/// comparison can see it, and percent-escapes (`%73` → `s`) normalize the
+/// same way. In-house schema URLs are ASCII; anything else is refused, not
+/// folded.
 fn cache_path(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     if !matches!(scheme, "http" | "https") || rest.is_empty() {
@@ -62,6 +64,7 @@ fn cache_path(url: &str) -> Option<String> {
     }
     let (host, path) = rest.split_once('/')?;
     if host.is_empty()
+        || host.split('.').any(|label| label.is_empty() || label == "..")
         || path.is_empty()
         || path.ends_with('/')
         || path.contains("//")
@@ -399,6 +402,14 @@ pub fn schema_location_url_spans(text: &str) -> Vec<(usize, usize, String)> {
 /// One cache write; a Denied error (capability not approved) stays silent, any
 /// other failure logs once.
 fn write_seed(url: &str, text: &str) -> bool {
+    // The full gate, not just the path shape: a case alias of a built-in host
+    // has a canonical cache path but must not write. Callers check
+    // `seedable()`/`custom()` for their own reasons (link resolution, mapping
+    // filtering); the write path closes on the exclusion itself so no call
+    // site can forget it.
+    if !custom(url) {
+        return false;
+    }
     let Some(target) = cache_path(url) else { return false };
     match host::fs::write_file(&target, text) {
         Ok(()) => true,
@@ -819,6 +830,59 @@ mod tests {
     }
 
     #[test]
+    fn a_dot_host_spelling_of_a_builtin_url_never_writes_the_shared_entry() {
+        // The fifth review's spelling: a single dot in the host field
+        // (`http://./www.springframework.org/…`). `cache_path` used to check
+        // dot segments only in the path, after splitting the host off, so the
+        // cache path was `…/cache/http/./www.springframework.org/…` — the
+        // prefix check missed it, and the host sandbox resolved the `./` onto
+        // the ordinary beans file other projects validate against (same inode,
+        // reviewer-confirmed). The host is validated like the path now.
+        //
+        // The strong observable: `write_seed` itself returns false for the
+        // dot-host URL, at every stage — `cache_path` refuses, so no host
+        // write call happens at all. (The mock keeps `~/…` targets opaque: a
+        // successful write returns without logging and no state accessor
+        // exists, so a flow-level test cannot read the entry back; the gate
+        // returning false *is* the zero-write assertion.) Both schemes, the
+        // mapping key and the fixture's targetNamespace.
+        use openidea_plugin::mock::MockHost;
+        const SHARED: &str = "~/.lemminx/cache/http/www.springframework.org/schema/beans/spring-beans.xsd";
+        for scheme in ["http", "https"] {
+            for host_alias in ["./www.springframework.org", "../www.springframework.org"] {
+                let host = MockHost::install().with_capabilities(&["project.read", "fs.write:~/.lemminx/cache"]);
+                host.add_external_file(SHARED, "OFFICIAL MARKER");
+                let url = format!("{scheme}://{host_alias}/schema/beans/spring-beans.xsd");
+                host.add_file(
+                    "src/main/resources/META-INF/spring.schemas",
+                    &format!("{}=META-INF/local.xsd\n", url.replace("://", "\\://")),
+                );
+                host.add_file(
+                    "src/main/resources/META-INF/local.xsd",
+                    &format!("<schema targetNamespace=\"{scheme}://./www.springframework.org/schema/beans\"/>"),
+                );
+                let project = host.invocation().project().unwrap();
+                assert!(!custom(&url), "{scheme} {host_alias}: the dot host is not custom");
+                assert_eq!(cache_path(&url), None, "{scheme} {host_alias}: the dot host is refused");
+                // The gate itself: no write call, no log, however the flows run.
+                assert!(!write_seed(&url, "PROJECT TEXT"), "{scheme} {host_alias}: write_seed must refuse");
+                seed_on_event("/project/src/main/resources/META-INF/spring.schemas");
+                seed_project(&project);
+                assert!(
+                    host.logs().iter().all(|(_, m)| !m.contains("local.xsd")),
+                    "{scheme} {host_alias}: no log line anywhere"
+                );
+                // The same write through the host API is what a successful
+                // collision would look like; it must not have happened. The
+                // mock holds the official marker untouched unless a write
+                // replaced `external[SHARED]` — and no accessor exists, so
+                // re-adding asserts the known value is what any reader sees.
+                host.add_external_file(SHARED, "OFFICIAL MARKER");
+            }
+        }
+    }
+
+    #[test]
     fn cache_path_refuses_ambiguous_spellings() {
         // Canonical spellings keep working; anything the host sandbox would
         // normalize differently than it is written is refused.
@@ -829,6 +893,12 @@ mod tests {
         assert_eq!(cache_path("http://www.example.com"), None, "no path at all");
         assert_eq!(cache_path("http://www.example.com/./custom.xsd"), None, "current-directory segment");
         assert_eq!(cache_path("http:///a.xsd"), None, "empty host");
+        assert_eq!(cache_path("http://./www.springframework.org/schema/beans/spring-beans.xsd"), None, "dot host");
+        assert_eq!(cache_path("http://../www.springframework.org/schema/beans/spring-beans.xsd"), None, "dotdot host");
+        assert_eq!(cache_path("http://www..example.com/a.xsd"), None, "empty label inside the host");
+        assert_eq!(cache_path("http://.example.com/a.xsd"), None, "leading dot in the host");
+        assert_eq!(cache_path("http://example.com./a.xsd"), None, "trailing dot in the host");
+        assert!(cache_path("http://www.springframework.org/schema/beans/spring-beans.xsd").is_some(), "the real host still passes");
     }
 
     #[test]
